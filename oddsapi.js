@@ -73,7 +73,10 @@ async function discover(fixtures, same) {
 
 const cache = new Map();            // sportKey -> { ts, events:[{home,away,commence,books:[{book,home,draw,away}]}] }
 const usage = { day: '', calls: 0, remaining: null };
-const roll = () => { const d = new Date().toISOString().slice(0, 10); if (usage.day !== d) { usage.day = d; usage.calls = 0; } };
+const roll = () => { const d = new Date().toISOString().slice(0, 10); if (usage.day !== d) { usage.day = d; usage.calls = 0; usage.capLogged = false; usage.reserveLogged = false; } };
+const LOOKAHEAD = Math.max(1, parseFloat(process.env.ODDS_API_LOOKAHEAD_H) || 6) * 3600 * 1000;
+// fixture.date "YYYY-MM-DD" + fixture.kickoff "HH:MM" are UTC (see server.js)
+const kickoffMs = f => (f && f.date && f.kickoff ? Date.parse(f.date + 'T' + f.kickoff + ':00Z') : NaN);
 
 function parseEvents(json) {
   const out = [];
@@ -106,14 +109,24 @@ async function fetchSport(sportKey) {
 async function refresh(fixtures) {
   if (!KEY) return 0;
   roll();
-  const need = new Set();
-  for (const f of fixtures || []) { if (f && f.status === 'notstarted') { const k = sportKeyOf(f.league) || learned.get(f.league); if (k) need.add(k); } }
+  // Spend the small daily budget where it matters: only leagues with a match kicking off within LOOKAHEAD, soonest first.
+  // (Before, every league with a match "today" was fetched at the first tick, so the cap was gone by the evening matches.)
+  const now = Date.now(), soonest = new Map();
+  for (const f of fixtures || []) {
+    if (!f || f.status !== 'notstarted') continue;
+    const k = sportKeyOf(f.league) || learned.get(f.league); if (!k) continue;
+    const ko = kickoffMs(f);
+    if (Number.isFinite(ko) && ko - now > LOOKAHEAD) continue;
+    const t = Number.isFinite(ko) ? ko : now;
+    if (!soonest.has(k) || t < soonest.get(k)) soonest.set(k, t);
+  }
+  const need = [...soonest.keys()].sort((a, b) => soonest.get(a) - soonest.get(b));
   let n = 0;
   for (const k of need) {
     const c = cache.get(k);
     if (c && Date.now() - c.ts < TTL) continue;
-    if (usage.calls >= MAX_DAY) { console.log('odds-api: daily call cap reached'); break; }
-    if (usage.remaining != null && usage.remaining <= RESERVE) { console.log('odds-api: credit reserve reached, stopping'); break; }
+    if (usage.calls >= MAX_DAY) { if (!usage.capLogged) { usage.capLogged = true; console.log('odds-api: daily call cap reached'); } break; }
+    if (usage.remaining != null && usage.remaining <= RESERVE) { if (!usage.reserveLogged) { usage.reserveLogged = true; console.log('odds-api: credit reserve reached, stopping'); } break; }
     try { cache.set(k, { ts: Date.now(), events: await fetchSport(k) }); n++; }
     catch (e) { console.error(e.message); cache.set(k, { ts: Date.now() - TTL + 10 * 60 * 1000, events: (c && c.events) || [] }); }   // on failure retry in 10 min, keep old data
   }
