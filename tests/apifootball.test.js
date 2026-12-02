@@ -56,7 +56,9 @@ const freePort = () => new Promise((ok, no) => { const s = net.createServer(); s
 let bzz, afSrv, srv, base, dir, afCalls = 0, out = '';
 before(async () => {
   const bzzPort = await freePort(), afPort = await freePort(), port = await freePort();
-  const kick = iso(180);
+  // kick-off stays inside today (UTC): the server only lists today's matches, so +3 h failed every evening after 21:00 UTC
+  const toMidnight = Math.floor((Date.parse(new Date().toISOString().slice(0, 10) + 'T24:00:00Z') - Date.now()) / 60000);
+  const kick = iso(Math.max(2, Math.min(180, toMidnight - 2)));
   bzz = http.createServer((req, res) => {
     res.setHeader('content-type', 'application/json');
     if (/\/odds\//.test(req.url)) return res.end(JSON.stringify({ odds: { home_win: '2.10', draw: '3.30', away_win: '3.40' } }));

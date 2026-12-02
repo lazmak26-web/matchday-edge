@@ -45,7 +45,7 @@ const T = m.exports.__t;
 
 const find = (list, h) => list.find(f => f.home.name === h);
 const fresh = () => { T.fixturesCache.data = null; T.eventsCache.ts = 0; T.eventsCache.retryAt = 0; };
-const tick = async ms => { advance(ms); fresh(); return T.getFixtures(); };
+const tick = async ms => { advance(ms); fresh(); return T.getFixtures({ fresh: true }); };   // fresh: skip the stale-while-revalidate answer
 const score = f => f.homeScore + '-' + f.awayScore;
 
 test('a live match whose feed gets stuck is finished by the clock, with an unknown score (never LIVE for ever, never a made-up 0-0)', async () => {
@@ -106,6 +106,19 @@ test('provider back-fill settles a finished snapshot and marks a postponed one c
   const a = T.snapshotStore.get('bzz_31'), b = T.snapshotStore.get('bzz_32');
   assert.deepStrictEqual([a.status, a.homeScore, a.awayScore], ['finished', 2, 2]);
   assert.strictEqual(b.status, 'canceled');
+});
+
+test('an expired cache answers at once with the last list and rebuilds in the background (no visitor waits on the provider)', async () => {
+  events = [mk(41, 'Stabaek', 'Lyn', 20, 'inprogress', 0, 0)];
+  await tick(0);
+  events = [mk(41, 'Stabaek', 'Lyn', 21, 'inprogress', 1, 0)];
+  advance(60000); T.eventsCache.ts = 0; T.eventsCache.retryAt = 0;
+  const ts0 = T.fixturesCache.ts;
+  const stale = await T.getFixtures();
+  assert.strictEqual(score(find(stale, 'Stabaek')), '0-0', 'old list returned immediately');
+  for (let i = 0; i < 100 && T.fixturesCache.ts === ts0; i++) await new Promise(r => setTimeout(r, 10));
+  assert.notStrictEqual(T.fixturesCache.ts, ts0, 'a rebuild ran in the background');
+  assert.strictEqual(score(find(await T.getFixtures(), 'Stabaek')), '1-0', 'next request gets the rebuilt list');
 });
 
 test.after(() => { try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (e) {} });

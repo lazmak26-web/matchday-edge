@@ -128,7 +128,10 @@ const fdCache = { data: null, ts: 0, day: null, errUntil: 0 };
 let fdInProgress = null;
 let fdBlockedUntil = 0;
 const oddsByEvent = new Map();
-let lastFixtures = null;
+let lastFixtures = null, lastFixturesTs = 0;
+// Stale-while-revalidate: once the list has been built, a request that finds the cache expired gets the last list right away
+// and the rebuild runs in the background, so no visitor waits on the providers (was up to several seconds → aborted requests).
+const FIXTURES_STALE_MAX = 5 * 60 * 1000;
 
 const BZZ_DAILY_BUDGET = parseInt(process.env.BZZ_DAILY_BUDGET, 10) || 5500;
 if (BZZ_LOW) console.log(`🐢 Low Bzzoiro quota mode (${BZZ_DAILY_BUDGET}/day): slower refresh of events, odds, forms and results.`);
@@ -922,8 +925,16 @@ function leagueLabel(ev, fdMatch) {
   return ev.league_id ? `League #${ev.league_id}` : 'Football';
 }
 
-async function getFixtures() {
+async function getFixtures({ fresh = false } = {}) {
   if (fixturesCache.data && Date.now() - fixturesCache.ts < FIXTURES_TTL) return fixturesCache.data;
+  if (!fresh && lastFixtures && Date.now() - lastFixturesTs < FIXTURES_STALE_MAX) {
+    buildFixtures().catch(e => console.error('Fixtures refresh error:', e.message));
+    return lastFixtures;
+  }
+  return buildFixtures();
+}
+
+function buildFixtures() {
   if (fixturesFetchInProgress) return fixturesFetchInProgress;
 
   fixturesFetchInProgress = (async () => {
@@ -1073,7 +1084,7 @@ async function getFixtures() {
       deduped.forEach(f => { f.big = (isBigTeam(f.home.name) ? 1 : 0) + (isBigTeam(f.away.name) ? 1 : 0); });
       try { recordSnapshots(deduped); } catch (e) { console.error('Snapshot error:', e.message); }
       const list = stabilizeToday(deduped);
-      fixturesCache.data = list; fixturesCache.ts = Date.now(); lastFixtures = list;
+      fixturesCache.data = list; fixturesCache.ts = Date.now(); lastFixtures = list; lastFixturesTs = fixturesCache.ts;
       return list;
     } finally { fixturesFetchInProgress = null; }
   })();
@@ -2363,6 +2374,8 @@ app.post('/api/presence', presence.ping);
 app.get('/api/presence', presence.snapshot);
 
 const FORMS_WAIT_MS = Math.max(0, parseInt(process.env.FORMS_WAIT_MS, 10) || 8000);
+const FORMS_WAIT_WARM_MS = 1500;
+let formsServedOnce = false;
 const ENGINE_MIN_BOOKS_WANTED = Number.isFinite(parseInt(process.env.ENGINE_MIN_BOOKS, 10)) ? Math.max(1, parseInt(process.env.ENGINE_MIN_BOOKS, 10)) : 1;
 // Without ODDS_API_KEY the only price source is Bzzoiro = ONE bookmaker per match. Asking for more than that blocks every bet forever
 // (that is how "0 value bets" happened with ENGINE_MIN_BOOKS=3), so the requirement is capped by what the configured sources can deliver.
@@ -2400,11 +2413,15 @@ async function getFixturesWithForms() {
   const teams = upcoming.flatMap(f => [f.home, f.away]).filter(t => t.id);
   const pending = [teams.length ? ensureForms(teams) : null, ensureBzzForms(), ensureFdSeasonStats()].filter(Boolean);
   if (pending.length) {
-    let timer;
-    await Promise.race([Promise.all(pending.map(p => p.catch(() => {}))), new Promise(r => { timer = setTimeout(r, FORMS_WAIT_MS); })]);
+    // Full wait only until the first list with forms has been served; after that the forms keep loading in the background
+    // and a request waits at most FORMS_WAIT_WARM_MS (the page refreshes on its own and picks them up).
+    const waitMs = formsServedOnce ? Math.min(FORMS_WAIT_MS, FORMS_WAIT_WARM_MS) : FORMS_WAIT_MS;
+    let timer, done = false;
+    await Promise.race([Promise.all(pending.map(p => p.catch(() => {}))).then(() => { done = true; }), new Promise(r => { timer = setTimeout(r, waitMs); })]);
     clearTimeout(timer);
-    fixtures = await getFixtures();
+    fixtures = await getFixtures({ fresh: done });
   }
+  formsServedOnce = true;
   return fixtures;
 }
 
