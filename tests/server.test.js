@@ -227,6 +227,72 @@ test('admin dashboard: only the admin email can list users (with plans), nobody 
   assert.strictEqual((await call(C.base, 'POST', '/api/admin/plan', { ip: '10.2.0.4', headers: { 'x-admin-token': 'x' }, body: {} })).status, 404); // no ADMIN_TOKEN on C
 });
 
+test('admin manages one account: Pro with a chosen duration, extend, revoke, details, sign-out, suspend, delete', async () => {
+  const ip = '10.2.2.1', who = 'managed@example.com';
+  const a = await call(C.base, 'POST', '/api/auth/login', { ip, body: { username: ADMIN_MAIL, password: 'correct-horse-battery' } });
+  const admin = a.json.token;
+  const u = await call(C.base, 'POST', '/api/auth/register', { ip: '10.2.2.2', body: signup(who) });
+  let userTok = u.json.token;
+  const P = body => call(C.base, 'POST', '/api/admin/user/plan', { ip, token: admin, body: Object.assign({ email: who }, body) });
+  // normal users cannot reach any of it
+  assert.strictEqual((await call(C.base, 'POST', '/api/admin/user/plan', { ip: '10.2.2.2', token: userTok, body: { email: who, action: 'grant', amount: 1, unit: 'days', lifetime: true } })).status, 404);
+  assert.strictEqual((await call(C.base, 'GET', '/api/admin/user?email=' + encodeURIComponent(who), { ip: '10.2.2.2', token: userTok })).status, 404);
+  // bad input
+  assert.strictEqual((await P({ action: 'grant', amount: 0, unit: 'days' })).status, 400);
+  assert.strictEqual((await P({ action: 'grant', amount: 3, unit: 'years' })).status, 400);
+  assert.strictEqual((await P({ action: 'nope' })).status, 400);
+  assert.strictEqual((await call(C.base, 'POST', '/api/admin/user/plan', { ip, token: admin, body: { email: 'ghost@example.com', action: 'revoke' } })).status, 404);
+  // grant 2 days -> Pro data opens for the user
+  const t0 = Date.now();
+  let r = await P({ action: 'grant', amount: 2, unit: 'days' });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.json.user.plan, 'pro');
+  assert.ok(Math.abs(r.json.user.planUntil - (t0 + 2 * 864e5)) < 60000);
+  assert.notStrictEqual((await call(C.base, 'GET', '/api/fixtures', { ip: '10.2.2.2', token: userTok })).status, 403);
+  // extend 12 hours on top of what is left
+  const before = r.json.user.planUntil;
+  r = await P({ action: 'extend', amount: 12, unit: 'hours' });
+  assert.ok(Math.abs(r.json.user.planUntil - (before + 12 * 36e5)) < 5000);
+  // lifetime, then extend is refused, then revoke closes Pro again
+  r = await P({ action: 'grant', lifetime: true });
+  assert.strictEqual(r.json.user.lifetime, true);
+  assert.strictEqual((await P({ action: 'extend', amount: 1, unit: 'days' })).status, 400);
+  r = await P({ action: 'revoke' });
+  assert.strictEqual(r.json.user.plan, 'free');
+  assert.strictEqual((await call(C.base, 'GET', '/api/fixtures', { ip: '10.2.2.2', token: userTok })).status, 403);
+  // details: no secrets, sessions listed, shown in the list
+  const d = await call(C.base, 'GET', '/api/admin/user?email=' + encodeURIComponent(who), { ip, token: admin });
+  assert.strictEqual(d.status, 200);
+  assert.strictEqual(d.json.email, who);
+  assert.ok(d.json.sessions.length >= 1);
+  assert.ok(!JSON.stringify(d.json).match(/salt|hash|token/i), 'no secrets in the details');
+  // sign out everywhere
+  r = await call(C.base, 'POST', '/api/admin/user/logout', { ip, token: admin, body: { email: who } });
+  assert.ok(r.json.ended >= 1);
+  assert.strictEqual((await call(C.base, 'GET', '/api/auth/verify', { ip: '10.2.2.2', token: userTok })).status, 401);
+  // suspend: cannot log in; restore: can again
+  userTok = (await call(C.base, 'POST', '/api/auth/login', { ip: '10.2.2.3', body: { username: who, password: 'correct-horse-battery' } })).json.token;
+  r = await call(C.base, 'POST', '/api/admin/user/block', { ip, token: admin, body: { email: who, blocked: true, reason: 'abuse' } });
+  assert.strictEqual(r.json.user.blocked, true);
+  assert.strictEqual((await call(C.base, 'GET', '/api/auth/verify', { ip: '10.2.2.3', token: userTok })).status, 401);
+  const bl = await call(C.base, 'POST', '/api/auth/login', { ip: '10.2.2.4', body: { username: who, password: 'correct-horse-battery' } });
+  assert.strictEqual(bl.status, 403);
+  assert.strictEqual(bl.json.blocked, true);
+  const list = await call(C.base, 'GET', '/api/admin/users', { ip, token: admin });
+  assert.strictEqual(list.json.users.find(x => x.email === who).blocked, true);
+  await call(C.base, 'POST', '/api/admin/user/block', { ip, token: admin, body: { email: who, blocked: false } });
+  assert.strictEqual((await call(C.base, 'POST', '/api/auth/login', { ip: '10.2.2.5', body: { username: who, password: 'correct-horse-battery' } })).status, 200);
+  // the admin cannot suspend, sign out or delete itself
+  assert.strictEqual((await call(C.base, 'POST', '/api/admin/user/block', { ip, token: admin, body: { email: ADMIN_MAIL, blocked: true } })).status, 400);
+  assert.strictEqual((await call(C.base, 'POST', '/api/admin/user/delete', { ip, token: admin, body: { email: ADMIN_MAIL, confirm: ADMIN_MAIL } })).status, 400);
+  // delete needs the e-mail typed again, then the account is gone
+  assert.strictEqual((await call(C.base, 'POST', '/api/admin/user/delete', { ip, token: admin, body: { email: who, confirm: 'x' } })).status, 400);
+  r = await call(C.base, 'POST', '/api/admin/user/delete', { ip, token: admin, body: { email: who, confirm: who } });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual((await call(C.base, 'GET', '/api/admin/user?email=' + encodeURIComponent(who), { ip, token: admin })).status, 404);
+  assert.strictEqual((await call(C.base, 'POST', '/api/auth/login', { ip: '10.2.2.6', body: { username: who, password: 'correct-horse-battery' } })).status, 401);
+});
+
 test('admin dashboard is refused when OTP is off (anyone could have registered the admin email)', async () => {
   const a = await call(A.base, 'POST', '/api/auth/register', { ip: '10.2.1.1', body: signup(ADMIN_MAIL) });
   assert.strictEqual(a.json.profile.isAdmin, false);

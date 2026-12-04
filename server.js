@@ -1404,6 +1404,8 @@ function authMiddleware(req, res, next) {
       return res.status(403).json({ error: 'Invalid or missing CSRF token.' });
     }
   }
+  // A suspended account is signed out on its very next request, whichever device it comes from.
+  if (sess.kind !== 'keyauth') { const bu = users.get(sess.username); if (bu && bu.blocked) { sessions.delete(key); saveSessionsSoon(); clearSessionCookies(req, res); return res.status(403).json({ error: BLOCKED_MSG, blocked: true }); } }
   if (now - (sess.lastSeen || 0) > 10 * 60 * 1000) { sess.lastSeen = now; saveSessionsSoon(); }
   req.authToken = key;
   next();
@@ -1858,7 +1860,9 @@ function requirePro(req, res, next) {
   if (planOf(sessions.get(req.authToken)) === 'pro') return next();
   res.status(403).json({ error: 'Pro plan required', fixtures: [] });
 }
+const BLOCKED_MSG = 'This account has been suspended. Contact support if you think this is a mistake.';
 function startSession(req, res, sess) {
+  if (sess.kind !== 'keyauth') { const bu = users.get(sess.username); if (bu && bu.blocked) { auditLog('blocked_login', req, { email: bu.email }); return res.status(403).json({ error: BLOCKED_MSG, blocked: true }); } }
   const token = crypto.randomBytes(32).toString('hex');
   const key = tokHash(token), now = Date.now();
   sessions.set(key, { ...sess, createdAt: now, lastSeen: now });
@@ -1954,6 +1958,7 @@ app.post('/api/auth/email-start', loginLimiter, otpLimiter, async (req, res) => 
   const email = String(body.email || '').trim().toLowerCase();
   if (!EMAIL_RE.test(email) || email.length > 120) return res.status(400).json({ error: 'Please enter a valid email address.' });
   const u = users.get(email);
+  if (u && u.blocked) return res.status(403).json({ error: BLOCKED_MSG, blocked: true });
   let extra = null;
   if (!u) {
     if (body.consent !== true || body.ageConfirmed !== true) return res.status(403).json({ consentRequired: true, error: 'You must confirm you are 18 or older and accept the Terms and Privacy Policy.' });
@@ -1999,8 +2004,9 @@ app.post('/api/auth/resend-otp', otpLimiter, async (req, res) => {
 });
 
 app.get('/api/admin/users', dataLimiter, authMiddleware, requireAdmin, (req, res) => {
-  const now = Date.now();
+  const now = Date.now(), act = admSessionStats(now);
   const list = [...users.values()].map(u => {
+    const a = act.get(u.email);
     const pro = u.plan === 'pro' && (!u.planUntil || u.planUntil > now);
     return {
       email: u.email,
@@ -2010,6 +2016,9 @@ app.get('/api/admin/users', dataLimiter, authMiddleware, requireAdmin, (req, res
       expired: u.plan === 'pro' && !pro,
       trial: onTrial(u),
       verified: u.verified !== false,
+      blocked: !!u.blocked,
+      sessions: a ? a.n : 0,
+      lastSeen: a ? a.lastSeen : null,
       createdAt: u.createdAt || null
     };
   }).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -2031,6 +2040,131 @@ app.get('/api/admin/stats', dataLimiter, authMiddleware, requireAdmin, (req, res
     guests: [...activeUsers.keys()].filter(ip => !ips.has(ip)).length,
     totalVisits: totalVisits
   });
+});
+
+/* ── Admin: manage one account (dashboard session, admin e-mail only) ──
+   Pro on / off / extend with a chosen duration, full account details, sign out everywhere, suspend / restore, delete.
+   POST only (the global method guard rejects DELETE). Every change is written to the audit log. */
+const adminUserLimiter = makeLimiter({ windowMs: 60 * 1000, max: 40, message: 'Too many requests. Slow down.' });
+const ADM_UNITS = { hours: 3600000, days: 86400000, weeks: 7 * 86400000, months: 30 * 86400000 };
+const ADM_MAX_MS = 3650 * 86400000;
+function admSessionStats(now) {
+  const m = new Map();
+  for (const v of sessions.values()) {
+    if (!v || !v.username || v.kind === 'keyauth' || sessionExpired(v, now)) continue;
+    const e = m.get(v.username) || { n: 0, lastSeen: 0 };
+    e.n++; e.lastSeen = Math.max(e.lastSeen, v.lastSeen || v.createdAt || 0);
+    m.set(v.username, e);
+  }
+  const on = onlineAccounts;
+  for (const [em, o] of on) { const e = m.get(em); if (e) e.lastSeen = Math.max(e.lastSeen, o.t); }
+  return m;
+}
+function admTarget(req, res) {
+  const email = String(((req.body && req.body.email) || req.query.email || '')).trim().toLowerCase();
+  const u = email && users.get(email);
+  if (!u) { res.status(404).json({ error: 'No such account' }); return null; }
+  return u;
+}
+const admIsSelf = u => u.email === ADMIN_EMAIL;
+function admKillSessions(email) {
+  let n = 0;
+  for (const [k, v] of sessions) if (v && v.username === email && v.kind !== 'keyauth') { sessions.delete(k); n++; }
+  if (n) saveSessionsSoon();
+  onlineAccounts.delete(email);
+  return n;
+}
+function admDetail(u) {
+  const now = Date.now(), pro = u.plan === 'pro' && (!u.planUntil || u.planUntil > now);
+  const list = [...sessions.values()].filter(v => v && v.username === u.email && v.kind !== 'keyauth' && !sessionExpired(v, now))
+    .map(v => ({ kind: v.kind || 'local', createdAt: v.createdAt || null, lastSeen: v.lastSeen || v.createdAt || null }))
+    .sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
+  const on = onlineAccounts.get(u.email);
+  return {
+    email: u.email,
+    uid: 'USR' + String(u.seq || 0).padStart(6, '0'),
+    signIn: u.kind || 'password',
+    google: !!u.googleSub, apple: !!u.appleSub, password: !!(u.salt && u.hash),
+    verified: u.verified !== false,
+    plan: pro ? 'pro' : 'free',
+    planUntil: pro ? (u.planUntil || null) : null,
+    lifetime: pro && !u.planUntil,
+    expired: u.plan === 'pro' && !pro,
+    expiredAt: u.plan === 'pro' && !pro ? u.planUntil : null,
+    trial: onTrial(u), trialUsed: !!u.trialAt, trialAt: u.trialAt || null,
+    planBy: u.planBy || null, planSetAt: u.planSetAt || null,
+    blocked: !!u.blocked, blockedAt: u.blockedAt || null, blockReason: u.blockReason || null,
+    createdAt: u.createdAt || null, consentAt: u.consentAt || null, termsVersion: u.termsVersion || null,
+    online: !!(on && now - on.t <= 5 * 60 * 1000), lastSeen: Math.max(on ? on.t : 0, ...list.map(x => x.lastSeen || 0)) || null,
+    sessions: list,
+    isAdmin: admIsSelf(u)
+  };
+}
+
+app.get('/api/admin/user', adminUserLimiter, authMiddleware, requireAdmin, (req, res) => {
+  const u = admTarget(req, res); if (!u) return;
+  res.json(admDetail(u));
+});
+
+// body: { email, action: 'grant' | 'extend' | 'revoke', amount, unit: 'hours'|'days'|'weeks'|'months', lifetime: bool }
+// grant  = Pro from now for the chosen time (or lifetime); extend = add the time on top of what is left; revoke = back to Free now.
+app.post('/api/admin/user/plan', adminUserLimiter, authMiddleware, requireAdmin, (req, res) => {
+  const u = admTarget(req, res); if (!u) return;
+  const b = req.body || {}, action = String(b.action || ''), now = Date.now();
+  if (action === 'revoke') { u.plan = 'free'; u.planUntil = null; }
+  else if (action === 'grant' || action === 'extend') {
+    if (b.lifetime === true) { u.plan = 'pro'; u.planUntil = null; }
+    else {
+      const unit = ADM_UNITS[b.unit], amount = Number(b.amount);
+      if (!unit || !Number.isFinite(amount) || amount <= 0 || amount > 100000) return res.status(400).json({ error: 'Choose a duration greater than 0.' });
+      const ms = Math.min(Math.round(amount * unit), ADM_MAX_MS);
+      const activeUntil = u.plan === 'pro' ? (u.planUntil == null ? null : u.planUntil) : 0;
+      if (action === 'extend' && activeUntil === null) return res.status(400).json({ error: 'This account already has lifetime Pro.' });
+      const from = action === 'extend' && activeUntil > now ? activeUntil : now;
+      u.plan = 'pro'; u.planUntil = Math.min(from + ms, now + ADM_MAX_MS);
+    }
+  } else return res.status(400).json({ error: 'Unknown action.' });
+  u.planBy = 'admin'; u.planSetAt = now;
+  saveUsersSoon();
+  auditLog('admin_user_plan', req, { email: u.email, action, plan: u.plan, planUntil: u.planUntil });
+  res.json({ ok: true, user: admDetail(u) });
+});
+
+app.post('/api/admin/user/logout', adminUserLimiter, authMiddleware, requireAdmin, (req, res) => {
+  const u = admTarget(req, res); if (!u) return;
+  if (admIsSelf(u)) return res.status(400).json({ error: 'Use Log out on your own account instead.' });
+  const n = admKillSessions(u.email);
+  auditLog('admin_user_logout', req, { email: u.email, sessions: n });
+  res.json({ ok: true, ended: n, user: admDetail(u) });
+});
+
+// body: { email, blocked: true|false, reason }
+app.post('/api/admin/user/block', adminUserLimiter, authMiddleware, requireAdmin, (req, res) => {
+  const u = admTarget(req, res); if (!u) return;
+  if (admIsSelf(u)) return res.status(400).json({ error: 'You cannot suspend the admin account.' });
+  const b = req.body || {};
+  if (typeof b.blocked !== 'boolean') return res.status(400).json({ error: 'Missing blocked flag.' });
+  let ended = 0;
+  if (b.blocked) {
+    u.blocked = true; u.blockedAt = Date.now(); u.blockReason = String(b.reason || '').trim().slice(0, 200) || null;
+    ended = admKillSessions(u.email);
+    otps.delete(u.email);
+  } else { delete u.blocked; delete u.blockedAt; delete u.blockReason; }
+  saveUsersSoon();
+  auditLog(b.blocked ? 'admin_user_block' : 'admin_user_unblock', req, { email: u.email, sessions: ended });
+  res.json({ ok: true, ended, user: admDetail(u) });
+});
+
+// body: { email, confirm } where confirm must repeat the e-mail: deleting cannot be undone.
+app.post('/api/admin/user/delete', adminUserLimiter, authMiddleware, requireAdmin, (req, res) => {
+  const u = admTarget(req, res); if (!u) return;
+  if (admIsSelf(u)) return res.status(400).json({ error: 'You cannot delete the admin account.' });
+  if (String((req.body || {}).confirm || '').trim().toLowerCase() !== u.email) return res.status(400).json({ error: 'Type the e-mail address to confirm.' });
+  const n = admKillSessions(u.email);
+  users.delete(u.email); otps.delete(u.email); otpSends.delete(u.email); userFails.delete('login:' + u.email);
+  saveUsersSoon();
+  auditLog('admin_user_delete', req, { email: u.email, seq: u.seq || null, sessions: n });
+  res.json({ ok: true, deleted: u.email });
 });
 
 app.post('/api/admin/plan', adminLimiter, (req, res) => {
