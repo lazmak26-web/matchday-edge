@@ -294,3 +294,18 @@ test('predict: a match with no xG but market odds still gets over15 (market-impl
   const none = pre.predict({ home: { name: 'A' }, away: { name: 'B' }, xgSource: 'league-avg', odds: [] }, {});
   assert.equal(none, null);
 });
+
+test('predict: both teams to score comes from the model with real xG, else from the market, never invented', () => {
+  const pre = require('../engine/prematch');
+  const odds = [{ book: 'b', home: 2.1, draw: 3.4, away: 3.6, over25: 1.9, under25: 1.95 }];
+  const m = pre.predict({ home: { name: 'A', xgFor: 1.8, xgAgainst: 1.1 }, away: { name: 'B', xgFor: 1.3, xgAgainst: 1.4 }, xgSource: 'direct' });
+  assert.strictEqual(m.bttsSource, 'model');
+  assert.ok(m.btts > 0 && m.btts < 1);
+  const k = pre.predict({ home: { name: 'A' }, away: { name: 'B' }, odds });
+  assert.strictEqual(k.bttsSource, 'market-implied');
+  assert.ok(k.btts > 0.3 && k.btts < 0.7);
+  assert.strictEqual(pre.predict({ home: { name: 'A' }, away: { name: 'B' } }), null);
+  const item = require('../engine/serve').item({ id: 1, home: { name: 'A' }, away: { name: 'B' }, odds });
+  assert.strictEqual(item.prediction.btts, k.btts);
+  assert.strictEqual(item.prediction.bttsSource, 'market-implied');
+});

@@ -41,10 +41,10 @@ function lambdas(fx, opts = {}) {
 }
 
 // No real xG? The market itself carries goal expectations: fit Poisson rates so that the 1X2 (and over 2.5) probabilities
-// match the de-vigged bookmaker consensus, and read the most likely scoreline from them. Only used for the scoreline display,
-// never for p / EV (those stay 'market' only, so decisions are unchanged).
+// match the de-vigged bookmaker consensus, and read the most likely scoreline (and "both teams to score") from them. Only used for
+// display, never for p / EV (those stay 'market' only, so decisions are unchanged).
 const _mlCache = new Map();   // insertion order = recency (LRU, max 500)
-function marketImpliedTop(mk) {
+function marketImplied(mk) {
   const key = [mk.h, mk.d, mk.a, mk.over == null ? 'x' : mk.over].map(v => typeof v === 'number' ? v.toFixed(3) : v).join('|');
   if (_mlCache.has(key)) { const v = _mlCache.get(key); _mlCache.delete(key); _mlCache.set(key, v); return v; }   // LRU: a hit moves the key to the newest slot
   let best = null;
@@ -52,20 +52,20 @@ function marketImpliedTop(mk) {
     const s = summarize(scoreMatrix(lh, la, -0.08));
     let err = (s.h - mk.h) ** 2 + (s.d - mk.d) ** 2 + (s.a - mk.a) ** 2;
     if (mk.over != null) err += (s.over - mk.over) ** 2;
-    if (!best || err < best.err) best = { err, top: s.top };
+    if (!best || err < best.err) best = { err, top: s.top, btts: s.btts };
   }
-  const top = best ? best.top : null;
-  _mlCache.set(key, top);
+  const out = best ? { top: best.top, btts: best.btts } : { top: null, btts: null };
+  _mlCache.set(key, out);
   while (_mlCache.size > 500) _mlCache.delete(_mlCache.keys().next().value);   // drop only the oldest entries
-  return top;
+  return out;
 }
 
 function predict(fx, opts = {}) {
   if (!fx || !fx.home || !fx.away) return null;
   const rho = isNum(opts.rho) ? opts.rho : -0.08, w = isNum(opts.marketWeight) ? clamp(opts.marketWeight, 0, 1) : 0.5;
   const lam = lambdas(fx, opts), mk = market(fx.odds);
-  let model = null, over = null, over15 = null, top = null;
-  if (lam) { const s = summarize(scoreMatrix(lam.h, lam.a, rho)); model = { h: s.h, d: s.d, a: s.a }; over = s.over; over15 = s.over15; top = s.top; }
+  let model = null, over = null, over15 = null, top = null, btts = null;
+  if (lam) { const s = summarize(scoreMatrix(lam.h, lam.a, rho)); model = { h: s.h, d: s.d, a: s.a }; over = s.over; over15 = s.over15; top = s.top; btts = s.btts; }
   let eloP = null;
   if (opts.eloBook) {
     // Elo only counts when BOTH teams have enough real finished games behind their rating (default 8).
@@ -75,7 +75,12 @@ function predict(fx, opts = {}) {
   }
   if (!model && !mk) return null; // nothing real to predict from
   let topSource = model ? 'model' : null;
-  if (top == null && mk) { top = marketImpliedTop(mk); if (top) topSource = 'market-implied'; }
+  let bttsSource = btts != null ? 'model' : null;
+  if ((top == null || btts == null) && mk) {
+    const mi = marketImplied(mk);
+    if (top == null && mi.top) { top = mi.top; topSource = 'market-implied'; }
+    if (btts == null && mi.btts != null) { btts = mi.btts; bttsSource = 'market-implied'; }
+  }
   let p, source;
   if (model && mk) { p = { h: w * mk.h + (1 - w) * model.h, d: w * mk.d + (1 - w) * model.d, a: w * mk.a + (1 - w) * model.a }; source = 'model+market'; }
   else if (model) { p = model; source = 'model'; } else { p = { h: mk.h, d: mk.d, a: mk.a }; source = 'market'; }
@@ -88,7 +93,7 @@ function predict(fx, opts = {}) {
   // No model (no real xG) but the market prices Over 2.5: Over 1.5 is implied from it, so those matches get the 1.5 leg too.
   let over15Source = over15 != null ? 'model' : null;
   if (over15 == null && over != null) { over15 = require('./poisson').impliedOver15(over); if (over15 != null) over15Source = 'market-implied'; }
-  return { p, over, over15, over15Source, lam, top, topSource, source, sources: { model, market: mk && { h: mk.h, d: mk.d, a: mk.a }, elo: eloP }, marketBooks: mk ? mk.n : 0, rho,
+  return { p, over, over15, over15Source, btts, bttsSource, lam, top, topSource, source, sources: { model, market: mk && { h: mk.h, d: mk.d, a: mk.a }, elo: eloP }, marketBooks: mk ? mk.n : 0, rho,
     blend: { w, eloWeight: we > 0 && eloP ? we : 0, overModel, overMarket: mk ? mk.over : null } };
 }
 module.exports = { predict, lambdas, market, SHRINK_K };
