@@ -1244,7 +1244,6 @@ body{background:transparent!important}
 .fb-sq div.nm{color:var(--ink);font-weight:600}
 .fb-sq div.ag{text-align:right;color:var(--ink-3)}
 .fb-link{color:var(--brand);text-decoration:none;font-weight:600}
-#consentWrap{ margin:2px 0 10px; }
 .auth-legal{ font-size:var(--fs-xs); color:var(--ink-3); text-align:center; margin:10px 0 0; line-height:1.5; }
 .auth-legal a{ color:inherit; text-decoration:underline; }
 #ssoWrap .consent{ font-size:var(--fs-sm); margin-bottom:2px; max-width:300px; }
@@ -1944,3 +1943,12 @@ html,body{max-width:100%;overflow-x:clip}
 .adm-msg{margin-top:14px;min-height:1.2em;font-size:var(--fs-sm);color:var(--good)}
 .adm-msg.bad{color:var(--bad,#e5484d)}
 @media (max-width:480px){.adm-grid{grid-template-columns:1fr}}
+
+/* Both teams to score: yes / no, its chance to win (green) and to lose (red), plus ✓ / ✗ once it is decided. */
+.kv-btts .btts-p{display:inline-flex;gap:3px;align-items:baseline}
+.kv-btts .btts-p i{font-style:normal;color:var(--ink-3)}
+.kv-btts .btts-p .ok{color:var(--good)}
+.kv-btts .btts-p .ko{color:var(--bad)}
+.kv-btts .btts-st{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:700;margin-inline-start:6px;vertical-align:1px}
+.kv-btts .btts-st.ok{background:var(--good-dim);color:var(--good)}
+.kv-btts .btts-st.ko{background:var(--bad-dim);color:var(--bad)}

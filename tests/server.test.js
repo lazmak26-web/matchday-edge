@@ -355,3 +355,13 @@ test('accounts created during the free period get the 3-day trial once, at start
     assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).find(u => u.email === 'during@example.com').planUntil, first);
   } finally { await T2.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('default language: Arabic in Morocco or when the country is unknown, English abroad', async () => {
+  const ma = await call(A.base, 'GET', '/api/geo-lang', { ip: '41.140.10.10' });
+  assert.strictEqual(ma.status, 200);
+  assert.deepStrictEqual(ma.json, { country: 'MA', lang: 'ar' });
+  const us = await call(A.base, 'GET', '/api/geo-lang', { ip: '8.8.8.8' });
+  assert.deepStrictEqual(us.json, { country: 'US', lang: 'en' });
+  const priv = await call(A.base, 'GET', '/api/geo-lang', { ip: '10.0.9.9' });
+  assert.deepStrictEqual(priv.json, { country: null, lang: 'ar' });
+});

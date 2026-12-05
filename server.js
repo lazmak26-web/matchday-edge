@@ -1120,7 +1120,7 @@ function freezePick(f, prevPick) {
       bet = { key: dec.pick.key, odds: dec.pick.odds, book: dec.pick.book, p: +dec.pick.p.toFixed(4), ev: +dec.pick.ev.toFixed(4),
         firstOdds: pb ? (pb.firstOdds || pb.odds) : dec.pick.odds, firstAt: pb ? (pb.firstAt || pb.at || Date.now()) : Date.now(), at: Date.now() };
     }
-    return { key: best[0], p: +best[1].toFixed(4), ou: pred.over == null ? null : (pred.over >= 0.5 ? 'over' : 'under'), ouP: pred.over == null ? null : +Math.max(pred.over, 1 - pred.over).toFixed(4), ou15: pred.over15 == null ? null : (pred.over15 >= 0.5 ? 'over' : 'under'), ou15P: pred.over15 == null ? null : +Math.max(pred.over15, 1 - pred.over15).toFixed(4), ou15Est: pred.over15Source === 'market-implied' ? true : undefined, source: pred.source, bet, at: Date.now() };
+    return { key: best[0], p: +best[1].toFixed(4), ou: pred.over == null ? null : (pred.over >= 0.5 ? 'over' : 'under'), ouP: pred.over == null ? null : +Math.max(pred.over, 1 - pred.over).toFixed(4), ou15: pred.over15 == null ? null : (pred.over15 >= 0.5 ? 'over' : 'under'), ou15P: pred.over15 == null ? null : +Math.max(pred.over15, 1 - pred.over15).toFixed(4), ou15Est: pred.over15Source === 'market-implied' ? true : undefined, btts: pred.btts == null ? null : (pred.btts >= 0.5 ? 'yes' : 'no'), bttsP: pred.btts == null ? null : +Math.max(pred.btts, 1 - pred.btts).toFixed(4), source: pred.source, bet, at: Date.now() };
   } catch (e) { console.error('freezePick error:', e.message); return null; }
 }
 
@@ -2503,6 +2503,21 @@ app.get('/api/public/fixtures', async (req, res) => {
 const presence = require('./presence')({
   lookup: (() => { try { return require('geoip-lite').lookup; } catch (e) { return null; } })(),
   trustCfGeo: process.env.TRUST_CF_GEO === '1'
+});
+// Default site language from the visitor's country: Arabic in Morocco (and whenever the country is unknown), English everywhere else.
+// Only the 2-letter country code is derived; the IP is not stored or sent back.
+const geoLookup = (() => { try { return require('geoip-lite').lookup; } catch (e) { return null; } })();
+function visitorCountry(req) {
+  if (process.env.TRUST_CF_GEO === '1') { const c = String(req.headers['cf-ipcountry'] || '').toUpperCase(); if (/^[A-Z]{2}$/.test(c) && c !== 'XX' && c !== 'T1') return c; }
+  const ip = String(req.ip || '').replace(/^::ffff:/, '');
+  if (!geoLookup || !ip || ip === '::1' || /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|f[cd][0-9a-f]{2}:|fe80:)/i.test(ip)) return null;
+  try { const r = geoLookup(ip); return r && /^[A-Z]{2}$/.test(r.country) ? r.country : null; } catch (e) { return null; }
+}
+function defaultLangFor(country) { return country && country !== 'MA' ? 'en' : 'ar'; }
+app.get('/api/geo-lang', (req, res) => {
+  const country = visitorCountry(req);
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ country, lang: defaultLangFor(country) });
 });
 app.post('/api/presence', presence.ping);
 app.get('/api/presence', presence.snapshot);
