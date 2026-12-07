@@ -18,6 +18,7 @@ async function startServer(extraEnv = {}) {
   const port = await freePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mde-test-'));
   const env = { PATH: process.env.PATH, NODE_ENV: 'test', ADMIN_EMAIL: 'marocheat2@gmail.com', FREE_PRO_FOR_ALL: '0', TRIAL_DAYS: '0', PORT: String(port), HISTORY_FILE: path.join(dir, 'history.json'), ...extraEnv };
+  for (const k of Object.keys(env)) if (env[k] == null) delete env[k];   // null = leave the variable unset (tests the default)
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', d => { out += d; });
@@ -325,35 +326,27 @@ test('with the trial off, a new account is Free and the popup is not offered', a
   assert.strictEqual(cfg.json.trialDays, 0);
 });
 
-test('accounts created during the free period get the 3-day trial once, at start-up; older and Pro accounts are left alone', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mde-bf-'));
+test('by default there is no trial: a new account is Free, sees no signals, and the history stays open', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mde-notrial-'));
   const file = path.join(dir, 'users.json');
-  const mk = (email, extra) => Object.assign({ email, kind: 'email', plan: 'free', planUntil: null, verified: true, seq: 1 }, extra);
-  const during = Date.parse('2026-11-23T10:00:00Z'), beforeFree = Date.parse('2026-11-10T10:00:00Z');
-  fs.writeFileSync(file, JSON.stringify([
-    mk('during@example.com', { createdAt: during }),
-    mk('old@example.com', { createdAt: beforeFree }),
-    mk('paid@example.com', { createdAt: during, plan: 'pro', planUntil: null }),
-    mk('pending@example.com', { createdAt: during, verified: false })
-  ]));
-  const T = await startServer({ TRIAL_DAYS: '3', USERS_FILE: file });
+  // an account from the old free period must not get a trial at start-up any more
+  fs.writeFileSync(file, JSON.stringify([{ email: 'during@example.com', kind: 'email', plan: 'free', planUntil: null, verified: true, seq: 1, createdAt: Date.parse('2026-11-23T10:00:00Z') }]));
+  const T = await startServer({ TRIAL_DAYS: null, USERS_FILE: file });
   try {
-    await new Promise(r => setTimeout(r, 1600));   // users are saved ~1s after the change
-    const by = Object.fromEntries(JSON.parse(fs.readFileSync(file, 'utf8')).map(u => [u.email, u]));
-    assert.strictEqual(by['during@example.com'].plan, 'pro');
-    assert.ok(by['during@example.com'].trialAt && by['during@example.com'].planUntil > Date.now() + 2.9 * 86400000);
-    assert.strictEqual(by['old@example.com'].plan, 'free');
-    assert.strictEqual(by['paid@example.com'].planUntil, null);
-    assert.ok(!by['paid@example.com'].trialAt);
-    assert.strictEqual(by['pending@example.com'].plan, 'free');
-  } finally { await T.stop(); }
-  // a restart does not give a second trial
-  const first = JSON.parse(fs.readFileSync(file, 'utf8')).find(u => u.email === 'during@example.com').planUntil;
-  const T2 = await startServer({ TRIAL_DAYS: '3', USERS_FILE: file });
-  try {
+    const ip = '10.0.42.1';
+    assert.strictEqual((await call(T.base, 'GET', '/api/public/config', { ip })).json.trialDays, 0);
+    const reg = await call(T.base, 'POST', '/api/auth/register', { ip, body: signup('notrial@example.com') });
+    assert.strictEqual(reg.status, 200);
+    assert.strictEqual(reg.json.profile.plan, 'free');
+    assert.strictEqual(reg.json.profile.trial, false);
+    assert.strictEqual((await call(T.base, 'GET', '/api/fixtures', { token: reg.json.token, ip })).status, 403);
+    assert.strictEqual((await call(T.base, 'GET', '/api/engine/predictions', { token: reg.json.token, ip })).status, 403);
+    assert.strictEqual((await call(T.base, 'GET', '/api/history', { token: reg.json.token, ip })).status, 200);
     await new Promise(r => setTimeout(r, 1600));
-    assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).find(u => u.email === 'during@example.com').planUntil, first);
-  } finally { await T2.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+    const old = JSON.parse(fs.readFileSync(file, 'utf8')).find(u => u.email === 'during@example.com');
+    assert.strictEqual(old.plan, 'free');
+    assert.ok(!old.trialAt);
+  } finally { await T.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('default language: Arabic in Morocco or when the country is unknown, English abroad', async () => {
