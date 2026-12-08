@@ -40,7 +40,7 @@
   --bad-dim: rgba(251,113,133,.14);
   --info: #38BDF8;
   --info-dim: rgba(56,189,248,.14);
-  --tg: #229ED9;
+  --tg: #25D366;
   --text-main: #F3F2FB;
   --text-sub: #AEACC9;
   --shadow: 0 4px 6px -1px rgba(0,0,0,0.3), 0 2px 4px -1px rgba(0,0,0,0.2);
@@ -156,7 +156,7 @@ button,select,input{font:inherit;color:inherit}
 .btn-main:hover,.auth-btn:hover{filter:brightness(1.08)}
 .btn-main:active,.auth-btn:active{transform:scale(.97)}
 .btn-tg{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:var(--r-pill);background:var(--card);color:var(--ink);border:1px solid var(--line-2);font-weight:600;font-size:var(--fs-md);padding:13px 22px;text-decoration:none}
-.btn-tg svg{color:#229ED9}
+.btn-tg svg{color:#25D366}
 .btn-tg.plan-tg{width:100%;background:var(--tg);color:#fff;border:0}
 .btn-tg.plan-tg svg{color:#fff}
 .feature-grid{order:5;grid-column:1/-1;display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
@@ -319,7 +319,7 @@ button,select,input{font:inherit;color:inherit}
 .nav-item{display:flex;align-items:center;gap:8px;border:0;background:transparent;color:var(--ink-3);border-radius:var(--r-pill);padding:9px 16px;font-size:var(--fs-sm);font-weight:600;cursor:pointer;transition:background .25s,color .25s}
 .nav-item svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .nav-item.active{background:var(--ink);color:var(--card)}
-.tg-fab{position:fixed;right:16px;bottom:calc(88px + env(safe-area-inset-bottom,0px));width:52px;height:52px;border-radius:50%;background:var(--tg);display:grid;place-items:center;z-index:55;box-shadow:0 12px 28px -10px rgba(34,158,217,.7)}
+.tg-fab{position:fixed;right:16px;bottom:calc(88px + env(safe-area-inset-bottom,0px));width:52px;height:52px;border-radius:50%;background:var(--tg);display:grid;place-items:center;z-index:55;box-shadow:0 12px 28px -10px rgba(37,211,102,.7)}
 .tg-fab svg{width:24px;height:24px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;margin-left:-2px}
 .tg-fab.tab-off{display:none}
 .modal-overlay{position:fixed;inset:0;z-index:999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.5);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
@@ -410,13 +410,13 @@ body.is-ar .t-name, body.is-ar .pick-match{ unicode-bidi: plaintext; }
   position:fixed; right:14px; bottom:104px; z-index:110;
   width:54px; height:54px; border-radius:50%; background:var(--tg); color:#fff;
   display:grid; place-items:center; text-decoration:none;
-  box-shadow:0 8px 22px rgba(34,158,217,.4);
+  box-shadow:0 8px 22px rgba(37,211,102,.4);
   transition:transform .15s;
 }
 .tg-fab:hover{ transform:translateY(-2px) scale(1.04); }
 .tg-fab:active{ transform:scale(.94); }
 .tg-fab svg{ width:25px; height:25px; stroke:#fff; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; margin-left:-2px; }
-.tg-fab::before{ content:""; position:absolute; inset:0; border-radius:50%; border:2px solid rgba(34,158,217,.55); animation:tgring 2.4s ease-out infinite; pointer-events:none; }
+.tg-fab::before{ content:""; position:absolute; inset:0; border-radius:50%; border:2px solid rgba(37,211,102,.55); animation:tgring 2.4s ease-out infinite; pointer-events:none; }
 @media (prefers-reduced-motion:reduce){ .tg-fab::before{ animation:none; } }
 @keyframes tgring{ 0%{transform:scale(1);opacity:.7} 100%{transform:scale(1.6);opacity:0} }
 
@@ -724,7 +724,7 @@ body{
 }
 .auth-input:focus{border:0;box-shadow:inset 0 1px 3px rgba(0,0,0,.35),0 0 0 2px var(--brand),0 0 24px -4px var(--brand)}
 :focus-visible{outline:2px solid color-mix(in srgb,var(--brand) 85%,#fff);outline-offset:3px;border-radius:inherit}
-.tg-fab{box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 14px 30px -10px rgba(34,158,217,.75),0 2px 4px rgba(0,0,0,.25)}
+.tg-fab{box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 14px 30px -10px rgba(37,211,102,.75),0 2px 4px rgba(0,0,0,.25)}
 
 /* ───────── type: lighter and larger reads as air, heavy reads as a poster ───────── */
 .hero-title{font-weight:640;letter-spacing:-.048em;text-shadow:0 2px 40px color-mix(in srgb,var(--brand) 28%,transparent),0 1px 0 rgba(255,255,255,.06)}
@@ -1952,3 +1952,7 @@ html,body{max-width:100%;overflow-x:clip}
 .kv-btts .btts-st{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:700;margin-inline-start:6px;vertical-align:1px}
 .kv-btts .btts-st.ok{background:var(--good-dim);color:var(--good)}
 .kv-btts .btts-st.ko{background:var(--bad-dim);color:var(--bad)}
+
+/* WhatsApp icon is a filled glyph (the old Telegram one was stroked) */
+.tg-fab svg.wa-ico,.btn-tg svg.wa-ico{fill:currentColor;stroke:none;margin-left:0}
+.tg-fab svg.wa-ico{color:#fff}
