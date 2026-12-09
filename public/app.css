@@ -263,7 +263,7 @@ button,select,input{font:inherit;color:inherit}
 
 .lp-unlock{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);white-space:nowrap;border:0;cursor:pointer;font-weight:600;font-size:var(--fs-sm);color:var(--on-brand);background:var(--brand);padding:10px 18px;border-radius:var(--r-pill);transition:transform .2s}
 .lp-lock:hover .lp-unlock{transform:translate(-50%,-50%) scale(1.06)}
-.hc-card{padding:16px;border-radius:var(--r-lg);content-visibility:auto;contain-intrinsic-size:auto 170px}
+.hc-card{padding:16px;border-radius:var(--r-lg)}
 .hist-more{grid-column:1/-1;justify-self:center;margin:8px auto 4px;padding:12px 22px;border-radius:var(--r-pill);border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:700;cursor:pointer}
 .hist-more small{color:var(--ink-3);font-weight:600}
 .hist-search{display:flex;align-items:center;gap:10px;height:48px;padding:0 8px 0 16px;margin:0 0 14px;border-radius:var(--r-lg);background:var(--soft);border:1px solid var(--line,rgba(127,127,127,.2))}
@@ -457,7 +457,6 @@ body.is-ar .t-name, body.is-ar .pick-match{ unicode-bidi: plaintext; }
 .app-header.scrolled{border-bottom-color:var(--glass-line);box-shadow:inset 0 1px 0 var(--hi),0 16px 36px -16px rgba(0,0,0,.6)}
 @media (min-width:960px){.bottom-nav{top:auto;bottom:calc(14px + env(safe-area-inset-bottom,0px));width:auto;max-width:none}.tg-fab{bottom:28px}}
 .stat-item,.pick,.chart-card,.perf-card,.plan-card,.feature-card{-webkit-backdrop-filter:none;backdrop-filter:none}
-.match,.hc-card{content-visibility:auto;contain-intrinsic-size:auto 430px}
 .match::before,.pick::before,.hc-card::before{display:none}
 .aurora i{will-change:auto}
 .tg-fab::before{display:none;animation:none}
@@ -487,7 +486,6 @@ body.is-ar .t-name, body.is-ar .pick-match{ unicode-bidi: plaintext; }
 html{scroll-behavior:auto}
 .tab-view.active{animation:viewIn .18s ease-out}
 @keyframes viewIn{from{opacity:0}to{opacity:1}}
-.match,.hc-card{contain-intrinsic-size:auto 300px}
 .globe-bg{contain:strict;transform:translateZ(0)}
 .aurora{contain:strict}
 .modal-overlay,.side-overlay{-webkit-backdrop-filter:none;backdrop-filter:none}
@@ -795,7 +793,6 @@ body{
 /* ── smoothness: cheaper tab switch / menu / slider repaint ── */
 .tab-view.active{animation:none}                       /* group-fading a view full of glass cards forces an offscreen pass every frame */
 .tab-view.active{contain:layout style}
-.match{content-visibility:auto;contain-intrinsic-size:auto 230px}   /* off-screen cards skip layout+paint while sliders re-render the list */
 .side-menu{-webkit-backdrop-filter:blur(16px) saturate(170%);backdrop-filter:blur(16px) saturate(170%);will-change:transform}
 .modal-box{-webkit-backdrop-filter:blur(20px) saturate(170%);backdrop-filter:blur(20px) saturate(170%)}
 .app-header,.bottom-nav{-webkit-backdrop-filter:blur(18px) saturate(170%);backdrop-filter:blur(18px) saturate(170%)}
